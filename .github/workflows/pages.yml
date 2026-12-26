@@ -1,0 +1,53 @@
+name: Publish Rubato
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - name: Verify published files
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, subprocess, time
+          files = {"index.html": "aa044c8452d7e42e7016269e14327ae7081b0d739257e0a1adf0e29648b4e8d0", "lesson-7885.jpg": "7b1fa6d099789ce53a8fad01ab65c9ad93b0d5425d993ab3c1900f69d7c79d3d", "lesson-7886.jpg": "c425bdcdeabe600f9a0d4bd73d3a42f1de0fe5589c38e91fb5959acc831a8ab8", "lesson-7887.jpg": "e888a92f6387d2d3af4ab19a6eceef2d18e4d26a52daa102e5e477617737e4f0"}
+          base = "https://rubato-piano.mianlang1995.chatgpt.site/"
+          out = pathlib.Path("site")
+          out.mkdir()
+          for name, expected in files.items():
+              url = base + ("" if name == "index.html" else name)
+              for attempt in range(5):
+                  r = subprocess.run(["curl", "-fsS", "--compressed", "--max-time", "25", url+"?build="+expected[:12]+"-"+str(attempt)], stdout=subprocess.PIPE)
+                  data = r.stdout
+                  if name == "index.html":
+                      # The hosting provider may append a script at the end of the document.
+                      # Only copy an exact match to the reviewed build.
+                      tag = b"navigate();</script>"
+                      if tag in data and b"</body>" in data:
+                          data = data.rsplit(tag, 1)[0] + tag + b"\n</body>" + data.rsplit(b"</body>", 1)[1]
+                  if not r.returncode and hashlib.sha256(data).hexdigest() == expected:
+                      (out/name).write_bytes(data)
+                      print(name, len(data))
+                      break
+                  time.sleep(4)
+              else:
+                  raise SystemExit("Failed validation for " + name)
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: release
